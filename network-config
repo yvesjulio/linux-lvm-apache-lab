@@ -1,0 +1,16 @@
+version: 2
+ethernets:
+  hostonly:
+    match:
+      macaddress: '52:54:00:28:21:30'
+    set-name: hostonly0
+    addresses:
+      - 192.168.213.10/24
+      - 192.168.213.11/24
+      - 192.168.213.12/24
+      - 192.168.213.13/24
+  nat:
+    match:
+      macaddress: '52:54:00:28:21:31'
+    set-name: nat0
+    dhcp4: true

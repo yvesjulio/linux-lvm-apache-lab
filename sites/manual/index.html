@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Linux Administration Manual | 28213</title><style>*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;color:#172b3a;background:#f3f6f8;margin:0}main{max-width:1040px;margin:auto;padding:28px}header{padding:28px 32px;background:#12354d;color:white;border-radius:12px}h1{line-height:1.15;margin:6px 0 10px}h2{color:#174b66;margin:0 0 14px}section{background:white;border:1px solid #dce5eb;border-radius:10px;padding:24px;margin:18px 0}a{color:#086c78}header a{color:#c7f6ee}label{display:block;font-weight:650;margin:12px 0 4px}input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid #aebcc6;border-radius:5px}button{font:inherit;font-weight:700;background:#176b71;border:0;border-radius:6px;padding:13px 24px;color:white;margin-top:15px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef3f6;padding:14px;border-left:4px solid #176b71}nav a{display:inline-block;margin-right:16px}footer{color:#526675;padding:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.tile{padding:14px;background:#edf5f5;border-radius:8px}.avatar{border-radius:50%;display:grid;place-items:center;width:68px;height:68px;background:#28a093;color:white;font-weight:800;font-size:23px}.muted{color:#526675}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid #dce5eb}@media(max-width:600px){main{padding:12px}header,section{padding:16px}}</style></head><body><main><header><h1>Beginner's Linux Administration Manual</h1><p>Ishimwe Yves Julio · Student ID 28213 · Project 1</p><nav><a href="https://192.168.213.11/">Portfolio</a><a href="https://192.168.213.12/">Manual</a><a href="https://192.168.213.13/">DC Report</a></nav></header><section><h2>Contents</h2><label for="manual-search">Search manual sections</label><input id="manual-search" type="search" placeholder="e.g. permissions or resize"><nav><a href="#plan">Architecture</a><a href="#storage">Storage</a><a href="#access">Permissions</a><a href="#network">Network and TLS</a><a href="#resize">Safe resize</a><a href="#security">SSH</a><a href="#monitor">Monitoring</a><a href="#test">Final tests</a></nav></section><section id="plan"><h2>1. Architecture and why it matters</h2><p>Host PC → host-only network → Ubuntu Server (2 vCPU, 2 GiB RAM) with Apache, SSH, and Flask. The optional NAT interface handles internet updates. Three 12 GiB disks are pooled, not one disk per site.</p><div class="grid"><div class="tile">D1 / D2 / D3<br>3 × 12 GiB → LVM PVs</div><div class="tile">vg_sid28213<br>≈ 36 GiB pooled</div><div class="tile">Three logical volumes<br>10 GiB each · ext4</div></div></section><section id="storage"><h2>2. Discover disks, then create storage</h2><p>PV = prepared block device; VG = pooled space; LV = flexible virtual block device. The operating system disk is /dev/vda. The current lab uses three GPT disks, each with one Linux LVM partition. The earlier whole-disk PVs were safely migrated with pvmove on 20 December 2026 after an offline backup, then detached only after their allocated extents reached zero.</p><pre>lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS
+pvs; vgs; lvs
+PV         VG          Fmt  Attr PSize   PFree 
+  /dev/vdb   vg_sid28213 lvm2 a--  &lt;12.00g &lt;2.00g
+  /dev/vdc   vg_sid28213 lvm2 a--  &lt;12.00g  3.99g
+  /dev/vdd   vg_sid28213 lvm2 a--  &lt;12.00g     0 
+  VG          #PV #LV #SN Attr   VSize   VFree 
+  vg_sid28213   3   3   0 wz--n- &lt;35.99g &lt;5.99g
+  LV                    VG          Attr       LSize  Pool Origin Data%  Meta%  Move Log Cpy%Sync Convert
+  lv_dcreport_sid28213  vg_sid28213 -wi-ao---- 10.00g                                                    
+  lv_manual_sid28213    vg_sid28213 -wi-ao---- 10.00g                                                    
+  lv_portfolio_sid28213 vg_sid28213 -wi-ao---- 10.00g</pre><p>Historical allocation 20/5/5 GiB; final allocation 10/10/10 GiB. After creating each LV, format ext4 and mount it using its UUID in /etc/fstab. Never rerun mkfs on a working filesystem.</p><pre>UUID=d3858cec-399c-41bb-8cc5-882e12ce5b14 /srv/portfolio ext4 defaults 0 2
+UUID=16763449-748b-4c07-9290-de4aad164e85 /srv/manual ext4 defaults 0 2
+UUID=9b096949-d6f0-4ab1-8376-f53a4f976a34 /srv/dcreport ext4 defaults 0 2</pre></section><section id="access"><h2>3. Ownership and isolation</h2><p>Each owner manages their volume: u1_sid28213 → portfolio, u2_sid28213 → manual, u3_sid28213 → dcreport. Apache receives traverse access to the mount and read-only access to published files via ACL, while unrelated users are denied.</p><pre>runuser -u u1_sid28213 -- ls /srv/portfolio
+runuser -u u2_sid28213 -- ls /srv/portfolio  # expected permission denied
+getfacl /srv/portfolio/public</pre></section><section id="network"><h2>4. Networking and HTTPS</h2><p>The host-only interface has management IP 192.168.213.10 plus three aliases: .11, .12, .13. The LVM storage has no IP; Apache binds to the network addresses. A self-signed TLS certificate has matching DNS and IP SANs.</p><pre>lo               UNKNOWN        127.0.0.1/8 
+hostonly0        UP             192.168.213.10/24 192.168.213.11/24 192.168.213.12/24 192.168.213.13/24 
+nat0             UP             192.168.122.123/24 metric 100</pre><pre>apache2ctl -S
+curl -I http://192.168.213.11/
+curl -kI https://192.168.213.11/</pre><p>HTTP redirects to HTTPS. Verify the local lab certificate before using -k; it is not appropriate for production.</p></section><section id="resize"><h2>5. Safe resize and data integrity</h2><p>Original sizes: 20/5/5 GiB. A separate OS-disk backup and SHA-256 checksums were saved before resizing. Stop the web service, unmount ext4, check the filesystem, shrink the filesystem first, then the LV. For growth, extend the LV before the filesystem. The original 20/5/5 LVM metadata is archived. All original page hashes were verified again before the websites were enhanced on 20 December 2026. The preserved original proof files are deliberately separate from the new pages.</p><pre>lvs
+df -hT
+sha256sum -c /root/rubric-evidence-28213/original-proof-files.sha256</pre><p>Do not execute destructive resize commands on the final working volumes. For example, when targeting 10 GiB, a safe intermediate ext4 size is 9 GiB before lvreduce, then resize2fs to fill the LV.</p></section><section id="security"><h2>6. Remote access and security</h2><p>SSH public-key authentication proves control of the host's private key; Google Authenticator supplies a fresh time-based code for enrolled users. Root uses its management key for recovery. Never share keys, OTP secrets, or recovery codes. The storage accounts do not have administrative privileges.</p><pre>ssh student28213@192.168.213.10
+sshd -T -C user=student28213,host=localhost,addr=192.168.213.1</pre></section><section id="monitor"><h2>7. Monitoring and troubleshooting</h2><p>The systemd timer logs load, RAM, disk use, service state and HTTPS checks every five minutes. Use the live terminal dashboard with watch.</p><pre>watch -n 2 lab-dashboard-28213
+systemctl list-timers lab-monitor-28213.timer
+tail -25 /var/log/lab-monitor-28213.log</pre><p>Website fails: check IP routing, service state, Apache syntax, and curl. Certificate warning: inspect SANs and trust. SSH code rejected: check time and correct authenticator account. Mount missing: check UUID and fstab. Never force a busy mount to unmount.</p></section><section id="test"><h2>8. Final verification</h2><p>Check the three HTTPS sites, permissions, final storage, proof hashes and report generation after reboot. Demonstrate Night shift from 23:00 on the previous day to 07:00 on the report day.</p><pre>Filesystem                                    Type  Size  Used Avail Use% Mounted on
+/dev/mapper/vg_sid28213-lv_portfolio_sid28213 ext4  9.7G   36K  9.2G   1% /srv/portfolio
+/dev/mapper/vg_sid28213-lv_manual_sid28213    ext4  9.8G   36K  9.3G   1% /srv/manual
+/dev/mapper/vg_sid28213-lv_dcreport_sid28213  ext4  9.8G   48K  9.3G   1% /srv/dcreport</pre><p>These are actual command outputs captured during the final rubric update; use live commands for the recorded proof.</p></section><section><h2>GPT migration evidence</h2><p>The VM is named Linux-LVM-sid28213, with D1-sid28213, D2-sid28213 and D3-sid28213 virtual disks. The partitioned PVs preserve the existing ext4 volumes and proof hashes. Their Linux device letters may change after boot; always use lsblk and pvs to discover them.</p><pre>NAME                                   SIZE TYPE FSTYPE      PTTYPE MOUNTPOINTS
+sr0                                    372K rom  iso9660            
+vda                                     25G disk             gpt    
+├─vda1                                  24G part ext4        gpt    /
+├─vda14                                  4M part             gpt    
+├─vda15                                106M part vfat        gpt    /boot/efi
+└─vda16                                913M part ext4        gpt    /boot
+vde                                     12G disk             gpt    
+└─vde1                                  12G part LVM2_member gpt    
+  └─vg_sid28213-lv_portfolio_sid28213   10G lvm  ext4               /srv/portfolio
+vdf                                     12G disk             gpt    
+└─vdf1                                  12G part LVM2_member gpt    
+  ├─vg_sid28213-lv_manual_sid28213      10G lvm  ext4               /srv/manual
+  └─vg_sid28213-lv_dcreport_sid28213    10G lvm  ext4               /srv/dcreport
+vdg                                     12G disk             gpt    
+└─vdg1                                  12G part LVM2_member gpt    
+  ├─vg_sid28213-lv_manual_sid28213      10G lvm  ext4               /srv/manual
+  └─vg_sid28213-lv_dcreport_sid28213    10G lvm  ext4               /srv/dcreport
+  PV         VG          Fmt  Attr PSize   PFree 
+  /dev/vde1  vg_sid28213 lvm2 a--  &lt;12.00g &lt;2.00g
+  /dev/vdf1  vg_sid28213 lvm2 a--  &lt;12.00g  3.99g
+  /dev/vdg1  vg_sid28213 lvm2 a--  &lt;12.00g     0 
+  VG          #PV #LV #SN Attr   VSize   VFree 
+  vg_sid28213   3   3   0 wz--n- &lt;35.99g &lt;5.99g
+  LV                    LSize  Devices        
+  lv_dcreport_sid28213  10.00g /dev/vdg1(1791)
+  lv_dcreport_sid28213  10.00g /dev/vdf1(769) 
+  lv_manual_sid28213    10.00g /dev/vdg1(0)   
+  lv_manual_sid28213    10.00g /dev/vdf1(0)   
+  lv_portfolio_sid28213 10.00g /dev/vde1(0)   
+</pre><p>Evidence: <a href="gpt-migration-evidence.txt">actual GPT and migration log</a>.</p></section><footer>AUCA · Linux Administration · Student ID 28213 · Educational lab</footer></main><script>document.querySelector("#manual-search").addEventListener("input",e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll("section[id]").forEach(s=>s.hidden=!!q&&!s.textContent.toLowerCase().includes(q));});</script></body></html>
